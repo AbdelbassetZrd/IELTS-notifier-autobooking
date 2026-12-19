@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
+from typing import Literal
 from datetime import date, datetime
 
 from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
@@ -193,6 +194,8 @@ class BookingIn(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
     accept_terms: bool = False
+    accept_facial: bool = False
+    pay_method: Literal["offline", "online", "none"] = "offline"
 
     @field_validator("details")
     @classmethod
@@ -223,6 +226,10 @@ def save_booking(search_id: int, body: BookingIn, db: Session = Depends(get_db))
             raise HTTPException(422, f"To turn auto-book on, fill: {', '.join(missing)}")
     p.enabled, p.email, p.accept_terms = body.enabled, body.email.strip(), body.accept_terms
     p.date_from, p.date_to = body.date_from, body.date_to
+    p.pay_method, p.accept_facial = body.pay_method, body.accept_facial
+    if body.enabled and body.pay_method != "none" and not body.accept_terms:
+        raise HTTPException(422, "To click 'Pay' automatically the bot must tick the IELTS terms: tick 'I accept the "
+                                 "British Council booking terms' (or choose 'Stop before paying')")
     if body.password:
         p.password_enc = enc(body.password)
     details = {**body.details, "extra": {k.strip(): v.strip() for k, v in body.extra.items() if k.strip() and v.strip()}}

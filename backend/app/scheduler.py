@@ -414,7 +414,8 @@ class Scheduler:
             db.commit()
             req = booker.BookingRequest(attempt_id=attempt.id, session=target, email=prof.email,
                                         password=dec(prof.password_enc) or "", details=details,
-                                        accept_terms=prof.accept_terms, country=result.country, city=result.city)
+                                        accept_terms=prof.accept_terms, pay_method=prof.pay_method or "offline",
+                                        accept_facial=bool(prof.accept_facial), country=result.country, city=result.city)
         self._set(state="booking")
         self.bus.publish("booking_started", search_id=search_id, session=target)
         log.warning("AUTO-BOOK %s %s for search %s", target["date"], target.get("time"), search_id)

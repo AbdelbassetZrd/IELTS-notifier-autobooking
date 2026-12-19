@@ -125,6 +125,8 @@ class BookingProfile(Base):
     date_from: Mapped[datetime | None] = mapped_column(Date, nullable=True)
     date_to: Mapped[datetime | None] = mapped_column(Date, nullable=True)
     accept_terms: Mapped[bool] = mapped_column(Boolean, default=False)     # bot may tick terms/declaration boxes
+    accept_facial: Mapped[bool] = mapped_column(Boolean, default=False)    # tick the optional facial-verification consent
+    pay_method: Mapped[str] = mapped_column(String(10), default="offline") # review page: offline|online|none (stop before)
     status: Mapped[str] = mapped_column(String(30), default="idle")        # idle|booking|booked|payment_pending|needs_action|failed
     last_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     login_ok_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -153,6 +155,8 @@ _NEW_COLUMNS = [
     ("check_runs", "speaking_count", "INTEGER NOT NULL DEFAULT 0"),
     ("searches", "dates_sig", "TEXT"),
     ("searches", "same_streak", "INTEGER NOT NULL DEFAULT 0"),
+    ("booking_profiles", "accept_facial", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("booking_profiles", "pay_method", "VARCHAR(10) NOT NULL DEFAULT 'offline'"),
 ]
 
 

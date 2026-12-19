@@ -76,7 +76,7 @@ export default function AutoBook({ search, onClose }) {
     setErr('')
     const saved = await api.put(`/api/searches/${search.id}/booking`, {
       enabled, email: p.email, password: password || null, details: p.details, extra,
-      date_from: p.date_from || null, date_to: p.date_to || null, accept_terms: p.accept_terms,
+      date_from: p.date_from || null, date_to: p.date_to || null, accept_terms: p.accept_terms, pay_method: p.pay_method || 'offline', accept_facial: !!p.accept_facial,
     })
     setPassword('')
     setP({ ...saved, details: saved.details ?? {} })
@@ -164,8 +164,8 @@ export default function AutoBook({ search, onClose }) {
 
       {step === 2 && <>
         <p className="small">When a check finds dates, the bot books <b>the first (closest) session inside this period that
-          has a Speaking test</b>, immediately, in the same Chrome window — then stops at the <b>payment page</b> and rings:
-          you pay there yourself. It never enters card details.</p>
+          has a Speaking test</b>, immediately, in the same Chrome window: login → forms → review page (ticks the IELTS
+          terms) → clicks your <b>payment option</b>, then rings. It never enters card details.</p>
         <div className="form-grid">
           <label className="field">Book from
             <input type="date" value={p.date_from ?? ''} onChange={(e) => set('date_from', e.target.value)} />
@@ -173,10 +173,22 @@ export default function AutoBook({ search, onClose }) {
           <label className="field">to
             <input type="date" value={p.date_to ?? ''} onChange={(e) => set('date_to', e.target.value)} />
           </label>
+          <label className="field full">Payment option on the review page
+            <select value={p.pay_method || 'offline'} onChange={(e) => set('pay_method', e.target.value)}>
+              <option value="offline">Pay offline — click "Pay offline": seat booked, you pay later (default)</option>
+              <option value="online">Pay online — click "Pay online", stop on the card page: you pay there</option>
+              <option value="none">Stop before paying — fill everything, you click Pay yourself</option>
+            </select>
+            <span className="small">Clicking "Pay offline" / "Pay online" is what books the seat.</span>
+          </label>
           <label className="field full">
             <span className="check"><input type="checkbox" checked={p.accept_terms} onChange={(e) => set('accept_terms', e.target.checked)} />
               I accept the British Council booking terms: the bot may tick the terms / declaration boxes for me
-              (marketing boxes are never ticked).</span>
+              (marketing and SMS boxes are never ticked). Needed for the automatic Pay click.</span>
+          </label>
+          <label className="field full">
+            <span className="check"><input type="checkbox" checked={!!p.accept_facial} onChange={(e) => set('accept_facial', e.target.checked)} />
+              I agree to the facial verification (optional): the bot ticks it on the review page.</span>
           </label>
         </div>
         {p.last_message && <div className="alert-box info" style={{ marginTop: 12 }}>Last booking: {p.last_message}</div>}

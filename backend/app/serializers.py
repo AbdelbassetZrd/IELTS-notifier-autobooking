@@ -54,12 +54,13 @@ def profile_out(p) -> dict:
     details = _json.loads(dec(p.details_enc) or "{}") if p is not None else {}
     if p is None:
         return {"exists": False, "enabled": False, "email": "", "password_set": False, "details": {},
-                "date_from": None, "date_to": None, "accept_terms": False, "status": "idle", "last_message": None,
+                "date_from": None, "date_to": None, "accept_terms": False, "pay_method": "offline", "accept_facial": False, "status": "idle", "last_message": None,
                 "login_ok_at": None}
     return {
         "exists": True, "search_id": p.search_id, "enabled": p.enabled, "email": p.email,
         "password_set": bool(p.password_enc), "details": details,
         "date_from": p.date_from, "date_to": p.date_to, "accept_terms": p.accept_terms,
+        "pay_method": p.pay_method or "offline", "accept_facial": bool(p.accept_facial),
         "status": p.status, "last_message": p.last_message, "login_ok_at": p.login_ok_at,
     }
 

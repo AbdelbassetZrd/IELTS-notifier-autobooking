@@ -46,7 +46,9 @@ PAYMENT_TEXTS = ("card number", "payment details", "pay now", "make a payment", 
 PAYMENT_FRAMES = ("adyen", "stripe", "cybersource", "worldpay", "checkout.com", "paypal", "payment", "hpp", "cmi.co.ma")
 CONFIRMED_TEXTS = ("booking is confirmed", "booking confirmed", "booking reference", "thank you for booking",
                    "you have booked", "your booking has been", "we have received your booking",
-                   "registration is complete", "registration complete", "booking number")
+                   "registration is complete", "registration complete", "booking number",
+                   "booking complete", "your ielts test is booked", "test is booked",
+                   "we have sent you a confirmation")   # seen after "Pay offline" (2026-12-19)
 GONE_TEXTS = ("no longer available", "fully booked", "is full", "has been taken", "no seats", "not available any more",
               "not available anymore", "please choose another", "please select another", "sold out")
 LOGIN_ERROR_TEXTS = ("incorrect", "invalid", "wrong password", "doesn't match", "does not match", "locked",
@@ -57,7 +59,11 @@ VERIFY_TEXTS = ("verification code", "one-time code", "enter the code", "we sent
 CONTINUE_BUTTONS = ("I confirm these details are correct", "Save and continue", "Save & continue", "Continue", "Next",
                     "Proceed", "Continue to booking", "Book your test")
 COMMIT_BUTTONS = ("confirm booking", "book now", "submit", "complete", "pay")   # may finalise the booking
-REVIEW_BUTTONS = ("Pay online", "Pay offline")   # the review page: the bot stops BEFORE these (your click books)
+REVIEW_BUTTONS = ("Pay online", "Pay offline")   # the review page: clicking one of these books the seat
+PAY_BUTTON = {"offline": "Pay offline", "online": "Pay online"}
+# A confirmation pop-up after "Pay ..." (if the site shows one): yes-type buttons only, never cancel/back.
+DIALOG_YES = ("confirm", "yes", "continue", "pay offline", "pay online", "proceed", "ok", "book")
+DIALOG_NO = ("cancel", "no", "back", "close", "change", "edit")
 
 # Booking-profile key -> words of the question (lower case). First match wins, so order matters.
 # Questions as seen on the real pages (recorded 2026-12-18): personal-details, id-details, tt-profile, review.
@@ -96,9 +102,11 @@ DEFAULT_ANSWERS = {
 }
 TERMS_WORDS = ("terms and conditions", "terms", "i agree to the ielts", "declaration", "i declare", "i have read",
                "i accept", "cancellation policy")
-# Optional boxes the bot NEVER ticks: marketing, SMS/WhatsApp contact, biometric (facial verification) consent.
+# Optional boxes the bot NEVER ticks: marketing, SMS/WhatsApp contact.
 NEVER_TICK_WORDS = ("marketing", "newsletter", "offers", "promotional", "keep me informed", "updates about",
-                    "notifications", "whatsapp", "sms", "facial", "biometric")
+                    "notifications", "whatsapp", "sms")
+# Optional facial-verification (biometric) consent: ticked only if you allowed it in the booking profile.
+FACIAL_WORDS = ("facial", "biometric")
 
 
 class BookingStop(Exception):
@@ -120,6 +128,8 @@ class BookingRequest:
     accept_terms: bool
     country: str
     city: str
+    accept_facial: bool = False       # tick the optional facial-verification consent
+    pay_method: str = "offline"       # review page: "offline" | "online" click that button; "none" stop before it
 
 
 @dataclass
@@ -532,7 +542,8 @@ def phone_for_field(driver: WebDriver, value: str) -> str:
     return v
 
 
-def fill_page(driver: WebDriver, details: dict, accept_terms: bool) -> tuple[list[str], list[str]]:
+def fill_page(driver: WebDriver, details: dict, accept_terms: bool,
+              accept_facial: bool = False) -> tuple[list[str], list[str]]:
     """Fill every empty visible field we can. Returns (what was filled, questions we could NOT answer)."""
     filled, missing = [], []
     done_keys: set[str] = set()
@@ -637,6 +648,11 @@ def fill_page(driver: WebDriver, details: dict, accept_terms: bool) -> tuple[lis
         text = own_label(c)                              # ONLY its own label: never the text above it
         if any(w in text for w in NEVER_TICK_WORDS):
             continue
+        if any(w in text for w in FACIAL_WORDS):
+            if accept_facial:
+                driver.execute_script("arguments[0].click();", c["el"])
+                filled.append("facial_verification")
+            continue
         if any(w in text for w in TERMS_WORDS):
             if accept_terms:
                 driver.execute_script("arguments[0].click();", c["el"])
@@ -674,7 +690,7 @@ def book(driver: WebDriver, req: BookingRequest) -> BookingOutcome:
         return str(p)
 
     last_debug = None
-    committed = False
+    committed = pay_clicked = False
     try:
         t0 = time.monotonic()
         select_session(driver, req.session)
@@ -696,23 +712,48 @@ def book(driver: WebDriver, req: BookingRequest) -> BookingOutcome:
                     login(driver, req.email, req.password)
                     continue
                 if on_review_page(driver):
-                    # Last page before booking: fill it (terms), then STOP. Your click on
-                    # "Pay online" / "Pay offline" is what books the seat.
-                    filled, missing = fill_page(driver, req.details, req.accept_terms)
+                    # Last page: tick the terms, then click "Pay offline" / "Pay online" (that click books
+                    # the seat) — or stop before it when the profile says "none".
+                    filled, missing = fill_page(driver, req.details, req.accept_terms, req.accept_facial)
                     last_debug = snap("review")
+                    ticks = driver.execute_script("""return [...document.querySelectorAll('input[type=checkbox]')]
+                        .filter(c => /terms|facial/i.test((c.closest('label') || c.parentElement || {}).innerText || ''))
+                        .map(c => (/facial/i.test((c.closest('label') || c.parentElement).innerText) ? 'facial' : 'terms')
+                                  + (c.checked ? ' ✓' : ' ✗')).join(', ');""")
+                    steps.append(f"   review: {ticks or 'no terms boxes found'}")
                     if missing:
                         raise BookingStop("needs_action", "Review page: could not answer " + "; ".join(missing[:4]) +
                                           " — finish in Chrome")
-                    raise BookingStop("payment_pending",
-                                      f"READY on the review page: {req.session['date']} {req.session.get('time', '')} "
-                                      f"(Speaking {speaking or '?'}), everything filled. Click 'Pay online' or "
-                                      f"'Pay offline' NOW in the Chrome window to book it.")
-                if page_has(driver, CONFIRMED_TEXTS):
+                    label = PAY_BUTTON.get(req.pay_method)
+                    if label is None:
+                        raise BookingStop("payment_pending",
+                                          f"READY on the review page: {req.session['date']} {req.session.get('time', '')} "
+                                          f"(Speaking {speaking or '?'}), everything filled. Click 'Pay online' or "
+                                          f"'Pay offline' NOW in the Chrome window to book it.")
+                    if pay_clicked:
+                        raise BookingStop("needs_action", f"Clicked '{label}' but the review page is still showing "
+                                                          f"({page_errors(driver)}): finish in Chrome")
+                    btn = button_with_text(driver, label)
+                    if btn is None:
+                        raise BookingStop("needs_action", f"No '{label}' button on the review page: finish in Chrome")
+                    old_url = url
+                    js_click(driver, btn)
+                    committed = pay_clicked = True
+                    steps.append(f"   ticked the terms, clicked '{label}'")
+                    log.warning("Booking %s: clicked '%s'", req.attempt_id, label)
+                    leave_review(driver, old_url)
+                    continue
+                if "/booking-complete" in url or page_has(driver, CONFIRMED_TEXTS):
                     last_debug = snap("confirmed")
                     raise BookingStop("booked", f"Booked {req.session['date']} {req.session.get('time', '')} "
                                                 f"(Speaking {speaking or '?'}) — see the confirmation in Chrome")
                 if on_payment_page(driver):
                     last_debug = snap("payment")
+                    if req.pay_method == "offline" and pay_clicked:
+                        raise BookingStop("payment_pending",
+                                          f"Clicked 'Pay offline' for {req.session['date']} {req.session.get('time', '')} "
+                                          f"(Speaking {speaking or '?'}). The site now shows the offline payment options: "
+                                          f"choose one in Chrome NOW, then follow its instructions and pay before the deadline.")
                     raise BookingStop("payment_pending",
                                       f"Seat reached the PAYMENT page for {req.session['date']} {req.session.get('time', '')} "
                                       f"(Speaking {speaking or '?'}). Pay NOW in the open Chrome window — the bot never pays.")
@@ -725,7 +766,7 @@ def book(driver: WebDriver, req: BookingRequest) -> BookingOutcome:
                     raise BookingStop("needs_action", f"The site asks for '{hit}': finish in the Chrome window")
 
                 last_debug = snap("form")
-                filled, missing = fill_page(driver, req.details, req.accept_terms)
+                filled, missing = fill_page(driver, req.details, req.accept_terms, req.accept_facial)
                 if missing:
                     raise BookingStop("needs_action",
                                       "Could not answer: " + "; ".join(missing[:6]) +
@@ -745,9 +786,7 @@ def book(driver: WebDriver, req: BookingRequest) -> BookingOutcome:
                              "next page")
                 except LayoutError:
                     last_debug = snap("stuck")
-                    errors = driver.execute_script(r"""return [...document.querySelectorAll('[role=alert], .Mui-error, .error, [class*="error"]')]
-                        .map(e => e.innerText.trim()).filter(Boolean).slice(0, 4).join(' / ');""") or "no error message"
-                    raise BookingStop("needs_action", f"The page did not accept the form ({errors[:200]}): finish in Chrome")
+                    raise BookingStop("needs_action", f"The page did not accept the form ({page_errors(driver)}): finish in Chrome")
             except StaleElementReferenceException:
                 # The page changed under us (redirect): look at the new page.
                 stale += 1
@@ -769,6 +808,41 @@ def book(driver: WebDriver, req: BookingRequest) -> BookingOutcome:
         status = "uncertain" if committed else "needs_action"
         return BookingOutcome(status, f"{type(exc).__name__}: {str(exc).splitlines()[0][:200]} — finish in Chrome",
                               steps, p)
+
+
+def page_errors(driver: WebDriver) -> str:
+    errors = driver.execute_script(r"""return [...document.querySelectorAll('[role=alert], .Mui-error, .error, [class*="error"]')]
+        .filter(e => e.offsetParent !== null).map(e => e.innerText.trim()).filter(Boolean).slice(0, 4).join(' / ');""")
+    return (errors or "no error message")[:200]
+
+
+def confirm_dialog(driver: WebDriver) -> str | None:
+    """If a pop-up opened after 'Pay ...', click its yes-type button. Returns its text, or None."""
+    for dlg in driver.find_elements(By.CSS_SELECTOR, "[role=dialog], [role=alertdialog], .MuiDialog-paper, .modal-dialog"):
+        if not dlg.is_displayed():
+            continue
+        for b in dlg.find_elements(By.CSS_SELECTOR, "button, [role=button], a.button, input[type=submit]"):
+            t = norm(b.text or b.get_attribute("value") or "")
+            if t and b.is_displayed() and b.is_enabled() and any(w in t for w in DIALOG_YES) \
+                    and not any(re.search(rf"\b{w}\b", t) for w in DIALOG_NO):
+                js_click(driver, b)
+                return b.text.strip()
+    return None
+
+
+def leave_review(driver: WebDriver, old_url: str) -> None:
+    """After 'Pay ...': wait for the next page, confirming a pop-up if one appears."""
+    end = time.monotonic() + config.BOOKING_STEP_TIMEOUT
+    confirmed = False
+    while time.monotonic() < end:
+        try:
+            if (driver.current_url or "") != old_url or not on_review_page(driver):
+                return
+            if not confirmed and confirm_dialog(driver):
+                confirmed = True
+        except (StaleElementReferenceException, WebDriverException):
+            pass
+        time.sleep(0.3)
 
 
 def _stale(el: WebElement) -> bool:

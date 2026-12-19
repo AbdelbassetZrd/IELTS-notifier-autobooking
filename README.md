@@ -78,14 +78,23 @@ Per search: **Searches → ⚡ Auto-book** (3 steps):
 2. **Personal details** — used to fill the booking forms by matching each field's label (fields already filled
    from your IELTS account are kept). **Extra answers**: `words of the question = answer`, one per line, for
    questions the bot doesn't know (e.g. `taken IELTS before = No`).
-3. **Period** — book from / to, and whether the bot may tick terms/declaration boxes (never marketing ones).
+3. **Period & auto-book** — book from / to, the **payment option**, and whether the bot may tick the IELTS terms box
+   (needed for the automatic Pay click; marketing, SMS/WhatsApp and facial-verification boxes are never ticked).
 
 When a check finds dates, the bot books **the first (closest) session in the period that has a Speaking test**,
-immediately, on the page the check left open (≈5 s on the simulated flow): Select a test → Search for Speaking
-test → Book your test → login (if needed) → forms → **stops at the payment page** and rings. It never pays:
-you pay in the open Chrome window. After any stop (payment, confirmation, question it couldn't answer,
-uncertain result) auto-book turns OFF for that search, the search stops, and checks pause until you press
-**Resume** — Chrome stays exactly on that page for you. "Slot taken first" keeps auto-book ON.
+immediately, on the page the check left open: Select a test → Search for Speaking test → Book your test →
+**logs in by itself** → fills the forms (personal details, ID details, your profile) → review page: ticks the
+terms → clicks the payment option → rings:
+
+| Payment option | What the bot does on the review page |
+|---|---|
+| **Pay offline** (default) | clicks "Pay offline" (confirms the pop-up if one appears): the seat is booked, you pay later following the instructions on the page / e-mail |
+| **Pay online** | clicks "Pay online" and stops on the card page: you pay there yourself |
+| **Stop before paying** | fills everything and stops: you click Pay yourself |
+
+It never enters card details. After the booking (or any stop: question it couldn't answer, uncertain result)
+auto-book turns OFF for that search, the search stops, and checks pause until you press **Resume** — Chrome stays
+exactly on that page. "Slot taken first" keeps auto-book ON.
 
 **Bookings** page: every attempt with its steps; each page passed is saved in `backend/data/debug/booking_<id>_*`.
 The pages after "Book your test" (password page, forms, payment) were never seen live: the first real attempt's
